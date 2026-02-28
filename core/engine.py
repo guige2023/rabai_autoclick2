@@ -42,6 +42,7 @@ class FlowEngine:
     def load_workflow_from_dict(self, workflow: Dict[str, Any]) -> bool:
         try:
             self._workflow = workflow
+            self.context.clear()
             if 'variables' in self._workflow:
                 self.context.set_all(self._workflow['variables'])
             return True

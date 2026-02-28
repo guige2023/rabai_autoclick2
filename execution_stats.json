@@ -1111,5 +1111,54 @@
       }
     },
     "date": "2026-02-28 15:52:19"
+  },
+  {
+    "start_time": 1772267457.6726992,
+    "workflow_name": "未命名工作流",
+    "loop_count": 1,
+    "loops": [
+      {
+        "index": 1,
+        "duration": 0.7910947799682617,
+        "success": true,
+        "step_count": 19,
+        "timestamp": 1772267458.463794
+      }
+    ],
+    "steps": [
+      {
+        "type": "browser_open",
+        "duration": 0.7656867504119873,
+        "success": false,
+        "message": "启动浏览器失败",
+        "timestamp": 1772267458.4627745
+      }
+    ],
+    "errors": [
+      {
+        "type": "browser_open",
+        "message": "启动浏览器失败",
+        "timestamp": 1772267458.4632854
+      },
+      {
+        "type": "browser_open",
+        "message": "启动浏览器失败",
+        "timestamp": 1772267458.463794
+      }
+    ],
+    "end_time": 1772267458.463794,
+    "total_duration": 0.7910947799682617,
+    "success": true,
+    "avg_loop_duration": 0.7910947799682617,
+    "success_rate": 100.0,
+    "step_stats": {
+      "browser_open": {
+        "count": 1,
+        "avg_duration": 0.7656867504119873,
+        "total_duration": 0.7656867504119873,
+        "success_rate": 0.0
+      }
+    },
+    "date": "2026-02-28 16:30:58"
   }
 ]

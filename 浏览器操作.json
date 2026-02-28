@@ -1,0 +1,174 @@
+{
+  "name": "浏览器批量获取链接示例",
+  "description": "在搜索结果页面逐个点击链接获取URL",
+  "variables": {
+    "search_url": "https://weixin.sogou.com/",
+    "keyword": "Python教程",
+    "current_page": 1,
+    "total_pages": 3,
+    "collected_urls": []
+  },
+  "steps": [
+    {
+      "url": "{{https://wx.sogou.com/pcindex/}}",
+      "headless": false,
+      "wait_time": 3,
+      "pre_delay": 0.0,
+      "post_delay": 0.0,
+      "id": 1,
+      "type": "browser_open"
+    },
+    {
+      "text": "{{seedance2.0}}",
+      "selector": "#query",
+      "press_enter": true,
+      "wait_time": 3,
+      "page": "main",
+      "pre_delay": 0.0,
+      "post_delay": 0.0,
+      "id": 2,
+      "type": "browser_input"
+    },
+    {
+      "wait_type": "load",
+      "timeout": 30000,
+      "page": "main",
+      "pre_delay": 0.0,
+      "post_delay": 0.0,
+      "id": 3,
+      "type": "browser_wait"
+    },
+    {
+      "name": "article_index",
+      "value": "0",
+      "value_type": "string",
+      "pre_delay": 0.0,
+      "post_delay": 0.0,
+      "id": 4,
+      "type": "set_variable"
+    },
+    {
+      "selector": "a[data-z='art']",
+      "output_var": "article_count",
+      "page": "main",
+      "pre_delay": 0.0,
+      "post_delay": 0.0,
+      "id": 5,
+      "type": "browser_get_text"
+    },
+    {
+      "condition": "article_index < 10",
+      "true_next": "11",
+      "false_next": "20",
+      "pre_delay": 0.0,
+      "post_delay": 0.0,
+      "id": 10,
+      "type": "condition"
+    },
+    {
+      "selector": "a[data-z='art']:nth-child({{article_index}} + 1)",
+      "text": "下一页",
+      "wait_time": 2,
+      "page": "main",
+      "pre_delay": 0.0,
+      "post_delay": 0.0,
+      "id": 11,
+      "type": "browser_click"
+    },
+    {
+      "wait_type": "load",
+      "timeout": 15000,
+      "page": "main",
+      "pre_delay": 0.0,
+      "post_delay": 0.0,
+      "id": 12,
+      "type": "browser_wait"
+    },
+    {
+      "id": 13,
+      "type": "browser_get_url",
+      "output_var": "current_url",
+      "description": "获取当前页面URL"
+    },
+    {
+      "code": "collected_urls.append(current_url)",
+      "pre_delay": 0.0,
+      "post_delay": 0.0,
+      "id": 14,
+      "type": "script"
+    },
+    {
+      "save_path": "screenshot_{{article_index}}.png",
+      "full_page": false,
+      "page": "main",
+      "pre_delay": 0.0,
+      "post_delay": 0.0,
+      "id": 15,
+      "type": "browser_screenshot"
+    },
+    {
+      "code": "article_index = article_index + 1",
+      "pre_delay": 0.0,
+      "post_delay": 0.0,
+      "id": 16,
+      "type": "script"
+    },
+    {
+      "seconds": "1.5",
+      "random_deviation": 0,
+      "pre_delay": 0.0,
+      "post_delay": 0.0,
+      "id": 17,
+      "type": "delay"
+    },
+    {
+      "condition": "article_index < 10",
+      "true_next": "11",
+      "false_next": "19",
+      "pre_delay": 0.0,
+      "post_delay": 0.0,
+      "id": 18,
+      "type": "condition"
+    },
+    {
+      "selector": "a[data-z='art']:nth-child({{article_index}} + 1)",
+      "text": "下一页",
+      "wait_time": 3,
+      "page": "main",
+      "pre_delay": 0.0,
+      "post_delay": 0.0,
+      "id": 19,
+      "type": "browser_click"
+    },
+    {
+      "code": "current_page = current_page + 1",
+      "pre_delay": 0.0,
+      "post_delay": 0.0,
+      "id": 20,
+      "type": "script"
+    },
+    {
+      "condition": "current_page <= total_pages",
+      "true_next": "4",
+      "false_next": "30",
+      "pre_delay": 0.0,
+      "post_delay": 0.0,
+      "id": 21,
+      "type": "condition"
+    },
+    {
+      "id": 30,
+      "type": "browser_close",
+      "description": "关闭浏览器"
+    },
+    {
+      "message": "共收集 {{len(collected_urls)}} 个链接",
+      "title": "完成",
+      "alert_type": "info",
+      "pre_delay": 0.0,
+      "post_delay": 0.0,
+      "id": 31,
+      "type": "alert"
+    }
+  ]
+}

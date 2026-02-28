@@ -1,7 +1,156 @@
 import re
 import json
+import ast
+import operator
 from typing import Any, Dict, Optional
 from datetime import datetime
+
+
+SAFE_OPERATORS = {
+    ast.Add: operator.add,
+    ast.Sub: operator.sub,
+    ast.Mult: operator.mul,
+    ast.Div: operator.truediv,
+    ast.FloorDiv: operator.floordiv,
+    ast.Mod: operator.mod,
+    ast.Pow: operator.pow,
+    ast.Lt: operator.lt,
+    ast.LtE: operator.le,
+    ast.Gt: operator.gt,
+    ast.GtE: operator.ge,
+    ast.Eq: operator.eq,
+    ast.NotEq: operator.ne,
+    ast.And: lambda a, b: a and b,
+    ast.Or: lambda a, b: a or b,
+    ast.Not: operator.not_,
+    ast.In: lambda a, b: a in b,
+    ast.NotIn: lambda a, b: a not in b,
+    ast.USub: operator.neg,
+    ast.UAdd: operator.pos,
+}
+
+SAFE_FUNCTIONS = {
+    'int': int,
+    'float': float,
+    'str': str,
+    'len': len,
+    'abs': abs,
+    'min': min,
+    'max': max,
+    'sum': sum,
+    'round': round,
+    'list': list,
+    'dict': dict,
+    'tuple': tuple,
+    'bool': bool,
+    'range': range,
+    'enumerate': enumerate,
+    'zip': zip,
+    'sorted': sorted,
+    'reversed': reversed,
+    'type': type,
+    'isinstance': isinstance,
+}
+
+
+class SafeEval:
+    def __init__(self, variables: Dict[str, Any] = None):
+        self.variables = variables or {}
+    
+    def eval(self, expr: str) -> Any:
+        try:
+            tree = ast.parse(expr, mode='eval')
+            return self._eval_node(tree.body)
+        except Exception:
+            return expr
+    
+    def _eval_node(self, node):
+        if isinstance(node, ast.Constant):
+            return node.value
+        
+        elif isinstance(node, ast.Name):
+            if node.id in self.variables:
+                return self.variables[node.id]
+            if node.id in SAFE_FUNCTIONS:
+                return SAFE_FUNCTIONS[node.id]
+            return node.id
+        
+        elif isinstance(node, ast.BinOp):
+            left = self._eval_node(node.left)
+            right = self._eval_node(node.right)
+            op_type = type(node.op)
+            if op_type in SAFE_OPERATORS:
+                return SAFE_OPERATORS[op_type](left, right)
+            raise ValueError(f"不支持的操作符: {op_type}")
+        
+        elif isinstance(node, ast.Compare):
+            left = self._eval_node(node.left)
+            for op, comparator in zip(node.ops, node.comparators):
+                right = self._eval_node(comparator)
+                op_type = type(op)
+                if op_type in SAFE_OPERATORS:
+                    if not SAFE_OPERATORS[op_type](left, right):
+                        return False
+                left = right
+            return True
+        
+        elif isinstance(node, ast.BoolOp):
+            values = [self._eval_node(v) for v in node.values]
+            if isinstance(node.op, ast.And):
+                return all(values)
+            elif isinstance(node.op, ast.Or):
+                return any(values)
+        
+        elif isinstance(node, ast.UnaryOp):
+            operand = self._eval_node(node.operand)
+            op_type = type(node.op)
+            if op_type in SAFE_OPERATORS:
+                return SAFE_OPERATORS[op_type](operand)
+        
+        elif isinstance(node, ast.Call):
+            func = self._eval_node(node.func)
+            args = [self._eval_node(arg) for arg in node.args]
+            kwargs = {kw.arg: self._eval_node(kw.value) for kw in node.keywords}
+            return func(*args, **kwargs)
+        
+        elif isinstance(node, ast.Attribute):
+            obj = self._eval_node(node.value)
+            if isinstance(obj, dict):
+                return obj.get(node.attr)
+            return getattr(obj, node.attr, None)
+        
+        elif isinstance(node, ast.Subscript):
+            obj = self._eval_node(node.value)
+            index = self._eval_node(node.slice)
+            return obj[index]
+        
+        elif isinstance(node, ast.List):
+            return [self._eval_node(item) for item in node.elts]
+        
+        elif isinstance(node, ast.Tuple):
+            return tuple(self._eval_node(item) for item in node.elts)
+        
+        elif isinstance(node, ast.Dict):
+            keys = [self._eval_node(k) if k else None for k in node.keys]
+            values = [self._eval_node(v) for v in node.values]
+            return dict(zip(keys, values))
+        
+        elif isinstance(node, ast.IfExp):
+            test = self._eval_node(node.test)
+            if test:
+                return self._eval_node(node.body)
+            return self._eval_node(node.orelse)
+        
+        elif isinstance(node, ast.Slice):
+            lower = self._eval_node(node.lower) if node.lower else None
+            upper = self._eval_node(node.upper) if node.upper else None
+            step = self._eval_node(node.step) if node.step else None
+            return slice(lower, upper, step)
+        
+        elif hasattr(ast, 'Index') and isinstance(node, ast.Index):
+            return self._eval_node(node.value)
+        
+        raise ValueError(f"不支持的节点类型: {type(node)}")
 
 
 class ContextManager:
@@ -58,7 +207,7 @@ class ContextManager:
         if expr in self._variables:
             return self._variables[expr]
         
-        if '.' in expr:
+        if '.' in expr and not any(c in expr for c in ['(', '+', '-', '*', '/', '<', '>', '=']):
             parts = expr.split('.')
             obj = self._variables.get(parts[0])
             for part in parts[1:]:
@@ -70,54 +219,29 @@ class ContextManager:
                     return expr
             return obj if obj is not None else expr
         
-        try:
-            allowed_names = {
-                'context': self._variables,
-                'int': int,
-                'float': float,
-                'str': str,
-                'len': len,
-                'abs': abs,
-                'min': min,
-                'max': max,
-                'sum': sum,
-                'round': round,
-            }
-            allowed_names.update(self._variables)
-            result = eval(expr, {"__builtins__": {}}, allowed_names)
-            return result
-        except Exception:
-            return expr
+        safe_eval = SafeEval(self._variables)
+        result = safe_eval.eval(expr)
+        return result
 
     def safe_exec(self, code: str, output_var: Optional[str] = None) -> Any:
-        allowed_builtins = {
-            'int': int,
-            'float': float,
-            'str': str,
-            'len': len,
-            'abs': abs,
-            'min': min,
-            'max': max,
-            'sum': sum,
-            'round': round,
-            'list': list,
-            'dict': dict,
-            'tuple': tuple,
-            'set': set,
-            'bool': bool,
-            'range': range,
-            'enumerate': enumerate,
-            'zip': zip,
-            'sorted': sorted,
-            'reversed': reversed,
-            'print': lambda *args: None,
-        }
+        allowed_names = dict(SAFE_FUNCTIONS)
+        allowed_names.update(self._variables)
         
         local_vars = {'context': self._variables}
         local_vars.update(self._variables)
         
         try:
-            exec(code, {'__builtins__': allowed_builtins}, local_vars)
+            tree = ast.parse(code, mode='exec')
+            
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import) or isinstance(node, ast.ImportFrom):
+                    raise ValueError("不允许使用import语句")
+                if isinstance(node, ast.Call):
+                    if isinstance(node.func, ast.Name):
+                        if node.func.id not in allowed_names and node.func.id not in self._variables:
+                            raise ValueError(f"不允许调用函数: {node.func.id}")
+            
+            exec(compile(tree, '<string>', 'exec'), {'__builtins__': {}}, local_vars)
             
             if output_var and 'return_value' in local_vars:
                 self.set(output_var, local_vars['return_value'])

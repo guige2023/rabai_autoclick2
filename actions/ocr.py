@@ -8,31 +8,89 @@ from core.base_action import BaseAction, ActionResult
 
 OCR_AVAILABLE = False
 OCR_BACKEND = None
+OCR_BACKENDS_AVAILABLE = {}
 
 try:
     from rapidocr_onnxruntime import RapidOCR
     OCR_AVAILABLE = True
     OCR_BACKEND = 'rapidocr'
+    OCR_BACKENDS_AVAILABLE['rapidocr'] = True
 except ImportError:
-    pass
+    OCR_BACKENDS_AVAILABLE['rapidocr'] = False
 
-if not OCR_AVAILABLE:
-    try:
-        import easyocr
+try:
+    import easyocr
+    OCR_BACKENDS_AVAILABLE['easyocr'] = True
+    if not OCR_AVAILABLE:
         OCR_AVAILABLE = True
         OCR_BACKEND = 'easyocr'
-    except ImportError:
-        pass
+except ImportError:
+    OCR_BACKENDS_AVAILABLE['easyocr'] = False
 
-if not OCR_AVAILABLE:
-    try:
-        os.environ['FLAGS_use_mkldnn'] = '0'
-        os.environ['FLAGS_enable_onednn_backend'] = '0'
-        from paddleocr import PaddleOCR
+try:
+    os.environ['FLAGS_use_mkldnn'] = '0'
+    os.environ['FLAGS_enable_onednn_backend'] = '0'
+    from paddleocr import PaddleOCR
+    OCR_BACKENDS_AVAILABLE['paddleocr'] = True
+    if not OCR_AVAILABLE:
         OCR_AVAILABLE = True
         OCR_BACKEND = 'paddleocr'
-    except ImportError:
-        pass
+except ImportError:
+    OCR_BACKENDS_AVAILABLE['paddleocr'] = False
+
+
+def get_ocr_status() -> dict:
+    """获取OCR引擎状态"""
+    return {
+        'available': OCR_AVAILABLE,
+        'current_backend': OCR_BACKEND,
+        'backends': {
+            'rapidocr': {
+                'available': OCR_BACKENDS_AVAILABLE.get('rapidocr', False),
+                'name': 'RapidOCR',
+                'description': '轻量级OCR，速度快，适合日常使用',
+                'size': '~50MB',
+                'speed': '最快',
+                'accuracy': '高'
+            },
+            'easyocr': {
+                'available': OCR_BACKENDS_AVAILABLE.get('easyocr', False),
+                'name': 'EasyOCR',
+                'description': '多语言支持，准确率高',
+                'size': '~200MB',
+                'speed': '较慢',
+                'accuracy': '高'
+            },
+            'paddleocr': {
+                'available': OCR_BACKENDS_AVAILABLE.get('paddleocr', False),
+                'name': 'PaddleOCR',
+                'description': '百度开源，中文识别最准确',
+                'size': '~500MB',
+                'speed': '中等',
+                'accuracy': '最高'
+            }
+        },
+        'recommendation': 'RapidOCR 已足够日常使用。如需更高准确率，可安装 PaddleOCR。'
+    }
+
+
+def get_install_guide() -> str:
+    """获取OCR安装指南"""
+    guides = []
+    
+    if not OCR_BACKENDS_AVAILABLE.get('rapidocr'):
+        guides.append("pip install rapidocr-onnxruntime  # 推荐，轻量快速")
+    
+    if not OCR_BACKENDS_AVAILABLE.get('easyocr'):
+        guides.append("pip install easyocr  # 多语言支持")
+    
+    if not OCR_BACKENDS_AVAILABLE.get('paddleocr'):
+        guides.append("pip install paddleocr paddlepaddle  # 最高准确率，但安装包大")
+    
+    if not guides:
+        return "所有OCR引擎已安装"
+    
+    return "\n".join(guides)
 
 
 def preprocess_image_enhanced(img_array, mode='auto'):

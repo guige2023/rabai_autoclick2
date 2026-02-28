@@ -1,0 +1,124 @@
+{
+  "name": "简单循环点击示例",
+  "description": "逐个点击搜索结果链接并获取URL",
+  "variables": {
+    "current_index": 0,
+    "total_count": 0,
+    "collected_urls": []
+  },
+  "steps": [
+    {
+      "id": 1,
+      "type": "browser_open",
+      "url": "https://weixin.sogou.com/",
+      "headless": false,
+      "wait_time": 3,
+      "description": "打开搜狗微信"
+    },
+    {
+      "id": 2,
+      "type": "browser_input",
+      "selector": "#query",
+      "text": "Python教程",
+      "press_enter": true,
+      "wait_time": 3,
+      "description": "输入关键词搜索"
+    },
+    {
+      "id": 3,
+      "type": "browser_wait",
+      "wait_type": "load",
+      "timeout": 30000,
+      "description": "等待页面加载"
+    },
+    {
+      "id": 4,
+      "type": "browser_count",
+      "selector": "a[data-z='art']",
+      "output_var": "total_count",
+      "description": "统计搜索结果数量"
+    },
+    {
+      "id": 5,
+      "type": "set_variable",
+      "name": "current_index",
+      "value": 0,
+      "description": "重置索引"
+    },
+    {
+      "id": 10,
+      "type": "condition",
+      "condition": "current_index < total_count and current_index < 10",
+      "true_next": 11,
+      "false_next": 30,
+      "description": "判断是否还有链接"
+    },
+    {
+      "id": 11,
+      "type": "browser_click_link",
+      "selector": "a[data-z='art']",
+      "index": "{{current_index}}",
+      "new_page_name": "article_page",
+      "wait_time": 3,
+      "description": "点击第N个链接"
+    },
+    {
+      "id": 12,
+      "type": "browser_get_url",
+      "output_var": "article_url",
+      "page": "article_page",
+      "description": "获取文章页面URL"
+    },
+    {
+      "id": 13,
+      "type": "script",
+      "code": "collected_urls.append(article_url)",
+      "description": "保存URL到列表"
+    },
+    {
+      "id": 14,
+      "type": "browser_close_tab",
+      "tab_name": "article_page",
+      "description": "关闭文章标签页"
+    },
+    {
+      "id": 15,
+      "type": "browser_switch_tab",
+      "tab_name": "main",
+      "description": "切回主页面"
+    },
+    {
+      "id": 16,
+      "type": "script",
+      "code": "current_index = current_index + 1",
+      "description": "索引+1"
+    },
+    {
+      "id": 17,
+      "type": "delay",
+      "seconds": 1.5,
+      "description": "等待避免被封"
+    },
+    {
+      "id": 18,
+      "type": "condition",
+      "condition": "true",
+      "true_next": 10,
+      "false_next": 10,
+      "description": "跳回判断"
+    },
+    {
+      "id": 30,
+      "type": "browser_close",
+      "description": "关闭浏览器"
+    },
+    {
+      "id": 31,
+      "type": "alert",
+      "title": "完成",
+      "message": "共收集链接: {{len(collected_urls)}} 个",
+      "alert_type": "info",
+      "description": "显示结果"
+    }
+  ]
+}

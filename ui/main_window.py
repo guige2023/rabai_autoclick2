@@ -30,7 +30,7 @@ from utils.teaching_mode import teaching_mode_manager
 from utils.execution_stats import execution_stats
 from ui.hotkey_dialog import HotkeySettingsDialog
 from ui.region_selector import RegionSelector, PositionSelector
-from ui.message import message_manager, show_error, show_success, show_warning, show_toast
+from ui.message import message_manager, show_error, show_success, show_warning, show_toast, show_question
 from ui.stats_dialog import StatsDialog
 
 IS_MACOS = platform.system() == 'Darwin'
@@ -649,6 +649,8 @@ class LogWidget(QWidget):
 
 
 class RecordingWidget(QWidget):
+    workflow_generated = pyqtSignal(dict)
+    
     def __init__(self, parent=None):
         super().__init__(parent)
         self._recording_manager = RecordingManager()
@@ -658,7 +660,7 @@ class RecordingWidget(QWidget):
     def _init_ui(self):
         layout = QVBoxLayout(self)
         
-        info_label = QLabel("录屏功能：录制鼠标和键盘操作，自动生成工作流步骤")
+        info_label = QLabel("录制功能：录制鼠标和键盘操作，自动生成工作流步骤")
         info_label.setStyleSheet("color: gray; font-size: 11px;")
         layout.addWidget(info_label)
         
@@ -668,16 +670,20 @@ class RecordingWidget(QWidget):
         self.record_btn.setStyleSheet("background-color: #f44336; color: white; font-weight: bold;")
         self.stop_btn = QPushButton("⏹ 停止录制")
         self.stop_btn.setEnabled(False)
-        self.clear_btn = QPushButton("清空")
-        self.optimize_btn = QPushButton("优化")
+        self.clear_btn = QPushButton("🗑 清空")
+        self.optimize_btn = QPushButton("⚡ 优化")
+        self.add_to_workflow_btn = QPushButton("➕ 添加到工作流")
+        self.add_to_workflow_btn.setStyleSheet("background-color: #4CAF50; color: white;")
         
         btn_layout.addWidget(self.record_btn)
         btn_layout.addWidget(self.stop_btn)
         btn_layout.addWidget(self.clear_btn)
         btn_layout.addWidget(self.optimize_btn)
+        btn_layout.addWidget(self.add_to_workflow_btn)
         layout.addLayout(btn_layout)
         
         self.action_list = QListWidget()
+        self.action_list.setMaximumHeight(200)
         layout.addWidget(self.action_list)
         
         self.status_label = QLabel("状态: 就绪")
@@ -685,7 +691,7 @@ class RecordingWidget(QWidget):
         
         if not PYNPUT_AVAILABLE:
             self.record_btn.setEnabled(False)
-            self.status_label.setText("状态: pynput未安装，录屏功能不可用")
+            self.status_label.setText("状态: pynput未安装，录制功能不可用。请运行: pip install pynput")
             self.status_label.setStyleSheet("color: red;")
     
     def _connect_signals(self):
@@ -693,6 +699,7 @@ class RecordingWidget(QWidget):
         self.stop_btn.clicked.connect(self._on_stop)
         self.clear_btn.clicked.connect(self._on_clear)
         self.optimize_btn.clicked.connect(self._on_optimize)
+        self.add_to_workflow_btn.clicked.connect(self._on_add_to_workflow)
         
         self._recording_manager.action_recorded.connect(self._on_action_recorded)
         self._recording_manager.recording_started.connect(self._on_recording_started)
@@ -702,7 +709,8 @@ class RecordingWidget(QWidget):
         if self._recording_manager.start_recording():
             self.record_btn.setEnabled(False)
             self.stop_btn.setEnabled(True)
-            self.status_label.setText("状态: 录制中...")
+            self.add_to_workflow_btn.setEnabled(False)
+            self.status_label.setText("状态: 录制中... 请进行鼠标和键盘操作")
             show_toast("开始录制操作", 'info')
         else:
             show_error("录制失败", "无法启动录制")
@@ -711,12 +719,14 @@ class RecordingWidget(QWidget):
         actions = self._recording_manager.stop_recording()
         self.record_btn.setEnabled(True)
         self.stop_btn.setEnabled(False)
+        self.add_to_workflow_btn.setEnabled(len(actions) > 0)
         self.status_label.setText(f"状态: 已录制 {len(actions)} 个操作")
         show_toast(f"录制完成，共 {len(actions)} 个操作", 'success')
     
     def _on_clear(self):
         self._recording_manager.clear_actions()
         self.action_list.clear()
+        self.add_to_workflow_btn.setEnabled(False)
         self.status_label.setText("状态: 就绪")
     
     def _on_optimize(self):
@@ -732,10 +742,23 @@ class RecordingWidget(QWidget):
         self._recording_manager._actions = editor.get_actions()
         self._refresh_action_list()
         
+        self.status_label.setText(f"状态: 已优化 - 合并 {merged} 个，优化 {optimized} 个延时")
         show_toast(f"优化完成：合并 {merged} 个，优化 {optimized} 个延时", 'success')
     
+    def _on_add_to_workflow(self):
+        actions = self._recording_manager.get_actions()
+        if not actions:
+            show_warning("提示", "没有可添加的操作")
+            return
+        
+        workflow = self._recording_manager.to_workflow()
+        self.workflow_generated.emit(workflow)
+        show_toast(f"已添加 {len(actions)} 个步骤到工作流", 'success')
+    
     def _on_action_recorded(self, action_type: str, params: dict):
-        self.action_list.addItem(f"{action_type}: {params}")
+        display_text = self._format_action_display(action_type, params)
+        self.action_list.addItem(display_text)
+        self.action_list.scrollToBottom()
     
     def _on_recording_started(self):
         self.action_list.clear()
@@ -746,10 +769,422 @@ class RecordingWidget(QWidget):
     def _refresh_action_list(self):
         self.action_list.clear()
         for action in self._recording_manager.get_actions():
-            self.action_list.addItem(f"{action.action_type}: {action.params}")
+            display_text = self._format_action_display(action.action_type, action.params)
+            self.action_list.addItem(display_text)
+    
+    def _format_action_display(self, action_type: str, params: dict) -> str:
+        if action_type == 'click':
+            return f"🖱️ 点击: ({params.get('x')}, {params.get('y')}) [{params.get('button', 'left')}]"
+        elif action_type == 'scroll':
+            return f"📜 滚轮: ({params.get('x')}, {params.get('y')}) {params.get('direction')} {params.get('clicks')}格"
+        elif action_type == 'type_text':
+            text = params.get('text', '')
+            return f"⌨️ 输入: {text[:20]}{'...' if len(text) > 20 else ''}"
+        elif action_type == 'key_press':
+            return f"🔑 按键: {params.get('key')}"
+        elif action_type == 'delay':
+            return f"⏱️ 延时: {params.get('seconds')}秒"
+        else:
+            return f"📌 {action_type}: {params}"
     
     def get_workflow(self) -> Dict[str, Any]:
         return self._recording_manager.to_workflow()
+
+
+class ScriptDevWidget(QWidget):
+    script_ready = pyqtSignal(str, str)
+    
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        from utils.ai_generator import ai_config, ai_generator
+        self._ai_config = ai_config
+        self._ai_generator = ai_generator
+        self._init_ui()
+    
+    def _init_ui(self):
+        layout = QVBoxLayout(self)
+        
+        info_label = QLabel("脚本开发：编写、测试和调试 Python 脚本，AI辅助生成")
+        info_label.setStyleSheet("color: gray; font-size: 11px;")
+        layout.addWidget(info_label)
+        
+        toolbar = QHBoxLayout()
+        
+        self.template_btn = QPushButton("📋 模板")
+        self.template_btn.clicked.connect(self._show_templates)
+        
+        self.help_btn = QPushButton("❓ 帮助")
+        self.help_btn.clicked.connect(self._show_help)
+        
+        self.ai_btn = QPushButton("🤖 AI生成")
+        self.ai_btn.setStyleSheet("background-color: #9C27B0; color: white;")
+        self.ai_btn.clicked.connect(self._show_ai_dialog)
+        
+        self.ai_config_btn = QPushButton("⚙️ AI配置")
+        self.ai_config_btn.clicked.connect(self._show_ai_config)
+        
+        toolbar.addWidget(self.template_btn)
+        toolbar.addWidget(self.help_btn)
+        toolbar.addWidget(self.ai_btn)
+        toolbar.addWidget(self.ai_config_btn)
+        toolbar.addStretch()
+        layout.addLayout(toolbar)
+        
+        self.code_edit = QTextEdit()
+        self.code_edit.setFont(QFont('Consolas', 11))
+        self.code_edit.setPlaceholderText("# 在此输入 Python 代码\n# 示例:\n# value = context.get('count', 0)\n# return_value = value * 2")
+        layout.addWidget(self.code_edit)
+        
+        test_group = QGroupBox("测试区域")
+        test_layout = QVBoxLayout(test_group)
+        
+        vars_layout = QHBoxLayout()
+        vars_layout.addWidget(QLabel("测试变量:"))
+        self.test_var_name = QLineEdit()
+        self.test_var_name.setPlaceholderText("变量名")
+        self.test_var_value = QLineEdit()
+        self.test_var_value.setPlaceholderText("变量值")
+        self.add_var_btn = QPushButton("添加")
+        self.add_var_btn.clicked.connect(self._add_test_var)
+        vars_layout.addWidget(self.test_var_name)
+        vars_layout.addWidget(self.test_var_value)
+        vars_layout.addWidget(self.add_var_btn)
+        test_layout.addLayout(vars_layout)
+        
+        self.test_vars_display = QLabel()
+        self.test_vars_display.setStyleSheet("color: #666; font-size: 10px;")
+        test_layout.addWidget(self.test_vars_display)
+        
+        result_layout = QHBoxLayout()
+        self.run_btn = QPushButton("▶ 运行测试")
+        self.run_btn.setStyleSheet("background-color: #4CAF50; color: white;")
+        self.run_btn.clicked.connect(self._run_test)
+        self.clear_btn = QPushButton("清空")
+        self.clear_btn.clicked.connect(self._clear)
+        result_layout.addWidget(self.run_btn)
+        result_layout.addWidget(self.clear_btn)
+        result_layout.addStretch()
+        test_layout.addLayout(result_layout)
+        
+        self.result_edit = QTextEdit()
+        self.result_edit.setMaximumHeight(100)
+        self.result_edit.setReadOnly(True)
+        test_layout.addWidget(self.result_edit)
+        
+        layout.addWidget(test_group)
+        
+        output_layout = QHBoxLayout()
+        output_layout.addWidget(QLabel("输出变量名:"))
+        self.output_var_edit = QLineEdit()
+        self.output_var_edit.setPlaceholderText("可选，保存 return_value 到此变量")
+        output_layout.addWidget(self.output_var_edit)
+        layout.addLayout(output_layout)
+        
+        btn_layout = QHBoxLayout()
+        self.add_to_workflow_btn = QPushButton("➕ 添加到工作流")
+        self.add_to_workflow_btn.setStyleSheet("background-color: #2196F3; color: white;")
+        self.add_to_workflow_btn.clicked.connect(self._add_to_workflow)
+        btn_layout.addStretch()
+        btn_layout.addWidget(self.add_to_workflow_btn)
+        layout.addLayout(btn_layout)
+        
+        self._test_vars = {}
+        
+        self._update_ai_status()
+    
+    def _update_ai_status(self):
+        if self._ai_config.is_configured():
+            self.ai_btn.setToolTip("AI已配置，点击生成脚本")
+            self.ai_config_btn.setStyleSheet("")
+        else:
+            self.ai_btn.setToolTip("AI未配置，请先点击'AI配置'设置API密钥")
+            self.ai_config_btn.setStyleSheet("background-color: #FF9800; color: white;")
+    
+    def _show_ai_config(self):
+        from PyQt5.QtWidgets import QDialog, QFormLayout, QComboBox, QLineEdit, QCheckBox, QSpinBox
+        
+        dialog = QDialog(self)
+        dialog.setWindowTitle("AI 配置")
+        dialog.setMinimumSize(450, 350)
+        
+        layout = QVBoxLayout(dialog)
+        
+        form_layout = QFormLayout()
+        
+        provider_combo = QComboBox()
+        provider_combo.addItem("火山引擎 (推荐)", "volcano")
+        provider_combo.addItem("OpenAI", "openai")
+        provider_combo.addItem("DeepSeek", "deepseek")
+        
+        current_provider = self._ai_config.get('provider', 'volcano')
+        idx = provider_combo.findData(current_provider)
+        if idx >= 0:
+            provider_combo.setCurrentIndex(idx)
+        
+        form_layout.addRow("AI提供商:", provider_combo)
+        
+        api_key_edit = QLineEdit()
+        api_key_edit.setEchoMode(QLineEdit.Password)
+        api_key_edit.setText(self._ai_config.get('api_key', ''))
+        api_key_edit.setPlaceholderText("输入API密钥")
+        form_layout.addRow("API密钥:", api_key_edit)
+        
+        model_combo = QComboBox()
+        model_combo.addItems(['doubao-pro-32k', 'doubao-pro-128k', 'doubao-lite-32k'])
+        current_model = self._ai_config.get('model', 'doubao-pro-32k')
+        idx = model_combo.findText(current_model)
+        if idx >= 0:
+            model_combo.setCurrentIndex(idx)
+        form_layout.addRow("模型:", model_combo)
+        
+        base_url_edit = QLineEdit()
+        base_url_edit.setText(self._ai_config.get('base_url', 'https://ark.cn-beijing.volces.com/api/v3'))
+        base_url_edit.setPlaceholderText("API地址")
+        form_layout.addRow("API地址:", base_url_edit)
+        
+        layout.addLayout(form_layout)
+        
+        help_label = QLabel('''获取API密钥:
+• 火山引擎: https://console.volcengine.com/ark
+• OpenAI: https://platform.openai.com/api-keys
+• DeepSeek: https://platform.deepseek.com/''')
+        help_label.setStyleSheet("color: gray; font-size: 10px;")
+        layout.addWidget(help_label)
+        
+        def on_provider_changed(index):
+            provider = provider_combo.currentData()
+            model_combo.clear()
+            if provider == 'volcano':
+                model_combo.addItems(['doubao-pro-32k', 'doubao-pro-128k', 'doubao-lite-32k'])
+                base_url_edit.setText('https://ark.cn-beijing.volces.com/api/v3')
+            elif provider == 'openai':
+                model_combo.addItems(['gpt-4', 'gpt-4-turbo', 'gpt-3.5-turbo'])
+                base_url_edit.setText('https://api.openai.com/v1')
+            elif provider == 'deepseek':
+                model_combo.addItems(['deepseek-chat', 'deepseek-coder'])
+                base_url_edit.setText('https://api.deepseek.com/v1')
+        
+        provider_combo.currentIndexChanged.connect(on_provider_changed)
+        
+        btn_layout = QHBoxLayout()
+        
+        def save_config():
+            self._ai_config.set('provider', provider_combo.currentData())
+            self._ai_config.set('api_key', api_key_edit.text())
+            self._ai_config.set('model', model_combo.currentText())
+            self._ai_config.set('base_url', base_url_edit.text())
+            self._ai_config.save()
+            self._update_ai_status()
+            show_toast("AI配置已保存", 'success')
+            dialog.accept()
+        
+        def test_connection():
+            api_key_edit_temp = api_key_edit.text()
+            if not api_key_edit_temp:
+                show_warning("提示", "请先输入API密钥")
+                return
+            
+            self._ai_config.set('api_key', api_key_edit_temp)
+            self._ai_config.set('provider', provider_combo.currentData())
+            self._ai_config.set('model', model_combo.currentText())
+            
+            result = self._ai_generator.generate("测试: 返回1")
+            if result['success']:
+                show_toast("连接成功!", 'success')
+            else:
+                show_error("连接失败", result['error'])
+        
+        save_btn = QPushButton("保存")
+        save_btn.clicked.connect(save_config)
+        test_btn = QPushButton("测试连接")
+        test_btn.clicked.connect(test_connection)
+        cancel_btn = QPushButton("取消")
+        cancel_btn.clicked.connect(dialog.reject)
+        
+        btn_layout.addWidget(save_btn)
+        btn_layout.addWidget(test_btn)
+        btn_layout.addWidget(cancel_btn)
+        layout.addLayout(btn_layout)
+        
+        dialog.exec_()
+    
+    def _show_templates(self):
+        templates = {
+            "基本运算": '''# 基本运算
+a = context.get('a', 0)
+b = context.get('b', 0)
+return_value = a + b''',
+            "条件判断": '''# 条件判断
+value = context.get('value', 0)
+if value > 100:
+    return_value = 'large'
+else:
+    return_value = 'small' ''',
+            "字符串处理": '''# 字符串处理
+text = context.get('text', '')
+return_value = text.strip().upper()''',
+            "列表处理": '''# 列表处理
+items = context.get('items', [])
+return_value = [item for item in items if item]''',
+            "字典操作": '''# 字典操作
+data = context.get('data', {})
+return_value = data.get('key', 'default')''',
+            "计数累加": '''# 计数累加
+count = context.get('count', 0)
+return_value = count + 1''',
+        }
+        
+        from PyQt5.QtWidgets import QDialog, QListWidget, QDialogButtonBox
+        dialog = QDialog(self)
+        dialog.setWindowTitle("选择模板")
+        dialog.setMinimumSize(400, 300)
+        layout = QVBoxLayout(dialog)
+        
+        list_widget = QListWidget()
+        for name in templates:
+            list_widget.addItem(name)
+        layout.addWidget(list_widget)
+        
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        
+        if dialog.exec_() == QDialog.Accepted and list_widget.currentItem():
+            name = list_widget.currentItem().text()
+            self.code_edit.setPlainText(templates.get(name, ''))
+    
+    def _show_help(self):
+        from PyQt5.QtWidgets import QMessageBox
+        help_text = '''脚本开发帮助
+
+【基本语法】
+• 获取变量: value = context.get('name', default)
+• 设置变量: context.set('name', value)
+• 返回结果: return_value = 结果
+
+【可用函数】
+类型转换: int(), str(), float(), bool()
+数学运算: len(), sum(), min(), max(), abs()
+字符串: .strip(), .upper(), .split()
+列表: .append(), .pop(), .sort()
+
+【安全限制】
+不支持 import、文件操作、网络请求
+
+【AI生成】
+1. 点击"AI配置"设置API密钥
+2. 点击"AI生成"输入需求
+3. AI自动生成安全代码'''
+        QMessageBox.information(self, "帮助", help_text)
+    
+    def _show_ai_dialog(self):
+        if not self._ai_config.is_configured():
+            show_warning("提示", "请先点击'AI配置'设置API密钥")
+            return
+        
+        from PyQt5.QtWidgets import QDialog, QInputDialog
+        
+        dialog = QDialog(self)
+        dialog.setWindowTitle("AI 生成脚本")
+        dialog.setMinimumSize(500, 300)
+        
+        layout = QVBoxLayout(dialog)
+        
+        layout.addWidget(QLabel("描述你的需求（用自然语言描述）："))
+        
+        requirement_edit = QTextEdit()
+        requirement_edit.setPlaceholderText(
+            "例如：\n"
+            "• 将变量count乘以2再加10\n"
+            "• 判断score是否及格（60分及格）\n"
+            "• 将文本按逗号分割成列表\n"
+            "• 计算列表中所有数字的总和\n"
+            "• 把字符串转换为大写并去除空格"
+        )
+        layout.addWidget(requirement_edit)
+        
+        vars_label = QLabel(f"当前变量: {list(self._test_vars.keys()) if self._test_vars else '无'}")
+        vars_label.setStyleSheet("color: gray;")
+        layout.addWidget(vars_label)
+        
+        status_label = QLabel()
+        layout.addWidget(status_label)
+        
+        def generate():
+            requirement = requirement_edit.toPlainText().strip()
+            if not requirement:
+                show_warning("提示", "请输入需求描述")
+                return
+            
+            status_label.setText("⏳ AI正在生成...")
+            status_label.setStyleSheet("color: blue;")
+            QApplication.processEvents()
+            
+            result = self._ai_generator.generate(requirement, self._test_vars)
+            
+            if result['success']:
+                self.code_edit.setPlainText(result['code'])
+                status_label.setText("✅ 生成成功")
+                status_label.setStyleSheet("color: green;")
+                show_toast("脚本生成成功", 'success')
+                dialog.accept()
+            else:
+                status_label.setText(f"❌ 生成失败: {result['error']}")
+                status_label.setStyleSheet("color: red;")
+        
+        btn_layout = QHBoxLayout()
+        generate_btn = QPushButton("🤖 生成脚本")
+        generate_btn.setStyleSheet("background-color: #9C27B0; color: white;")
+        generate_btn.clicked.connect(generate)
+        cancel_btn = QPushButton("取消")
+        cancel_btn.clicked.connect(dialog.reject)
+        btn_layout.addWidget(generate_btn)
+        btn_layout.addWidget(cancel_btn)
+        layout.addLayout(btn_layout)
+        
+        dialog.exec_()
+    
+    def _add_test_var(self):
+        name = self.test_var_name.text().strip()
+        value = self.test_var_value.text().strip()
+        if name:
+            self._test_vars[name] = value
+            self.test_vars_display.setText(f"变量: {self._test_vars}")
+            self.test_var_name.clear()
+            self.test_var_value.clear()
+    
+    def _run_test(self):
+        code = self.code_edit.toPlainText().strip()
+        if not code:
+            self.result_edit.setPlainText("错误: 代码为空")
+            return
+        
+        from core.context import ContextManager
+        test_context = ContextManager()
+        test_context.set_all(self._test_vars.copy())
+        
+        try:
+            result = test_context.safe_exec(code)
+            self.result_edit.setPlainText(f"成功! 返回值: {result}\n变量: {test_context.to_json()}")
+            self.result_edit.setStyleSheet("color: green;")
+        except Exception as e:
+            self.result_edit.setPlainText(f"错误: {e}")
+            self.result_edit.setStyleSheet("color: red;")
+    
+    def _clear(self):
+        self._test_vars.clear()
+        self.test_vars_display.clear()
+        self.result_edit.clear()
+    
+    def _add_to_workflow(self):
+        code = self.code_edit.toPlainText().strip()
+        if not code:
+            show_warning("提示", "请先编写脚本")
+            return
+        output_var = self.output_var_edit.text().strip()
+        self.script_ready.emit(code, output_var)
+        show_toast("脚本已添加到工作流", 'success')
 
 
 class MainWindow(QMainWindow):
@@ -862,15 +1297,25 @@ class MainWindow(QMainWindow):
         
         editor_widget = QWidget()
         editor_layout = QVBoxLayout(editor_widget)
+        editor_layout.setSpacing(5)
+        
+        action_label = QLabel("选择动作类型:")
+        action_label.setStyleSheet("font-weight: bold; color: #333;")
+        editor_layout.addWidget(action_label)
         
         self.action_list = QListWidget()
-        self.action_list.setMaximumHeight(120)
-        editor_layout.addWidget(QLabel("选择动作类型:"))
+        self.action_list.setMaximumHeight(150)
+        self.action_list.setSpacing(2)
+        self.action_list.setUniformItemSizes(True)
+        self.action_list.setResizeMode(QListWidget.Adjust)
         editor_layout.addWidget(self.action_list)
         
         self.config_stack = QStackedWidget()
-        editor_layout.addWidget(QLabel("动作配置:"))
-        editor_layout.addWidget(self.config_stack)
+        self.config_stack.setMinimumHeight(300)
+        config_label = QLabel("动作配置:")
+        config_label.setStyleSheet("font-weight: bold; color: #333;")
+        editor_layout.addWidget(config_label)
+        editor_layout.addWidget(self.config_stack, 1)
         
         right_panel.addTab(editor_widget, "步骤编辑")
         
@@ -878,7 +1323,11 @@ class MainWindow(QMainWindow):
         right_panel.addTab(self.variables_widget, "变量")
         
         self.recording_widget = RecordingWidget()
-        right_panel.addTab(self.recording_widget, "录屏")
+        right_panel.addTab(self.recording_widget, "录制")
+        
+        self.script_dev_widget = ScriptDevWidget()
+        self.script_dev_widget.script_ready.connect(self._on_script_ready)
+        right_panel.addTab(self.script_dev_widget, "脚本开发")
         
         self.log_widget = LogWidget()
         right_panel.addTab(self.log_widget, "日志")
@@ -910,11 +1359,65 @@ class MainWindow(QMainWindow):
     def _load_actions(self):
         action_info = self.engine.get_action_info()
         
+        ACTION_GROUPS = {
+            '鼠标操作': ['click', 'mouse_move', 'drag', 'scroll'],
+            '键盘操作': ['type_text', 'key_press', 'hotkey'],
+            '图像识别': ['click_image', 'find_image'],
+            'OCR识别': ['ocr'],
+            '浏览器': ['browser_open', 'browser_click', 'browser_input', 'browser_scroll', 
+                      'browser_get_url', 'browser_get_text', 'browser_screenshot', 
+                      'browser_wait', 'browser_close', 'browser_get_links', 'browser_click_link',
+                      'browser_count', 'browser_back', 'browser_new_tab', 'browser_switch_tab',
+                      'browser_close_tab'],
+            '流程控制': ['delay', 'condition', 'loop', 'set_variable', 'script'],
+            '系统功能': ['screenshot', 'get_mouse_pos', 'alert', 'open_app', 'open_url'],
+        }
+        
+        self.action_list.setUpdatesEnabled(False)
+        self.action_list.clear()
+        
+        grouped_actions = {}
+        ungrouped = []
+        
         for action_type, info in action_info.items():
-            item = QListWidgetItem(f"{info['display_name']}")
-            item.setData(Qt.UserRole, action_type)
-            item.setToolTip(f"{info['description']}\n类型: {action_type}")
-            self.action_list.addItem(item)
+            placed = False
+            for group_name, types in ACTION_GROUPS.items():
+                if action_type in types:
+                    if group_name not in grouped_actions:
+                        grouped_actions[group_name] = []
+                    grouped_actions[group_name].append((action_type, info))
+                    placed = True
+                    break
+            if not placed:
+                ungrouped.append((action_type, info))
+        
+        for group_name in ACTION_GROUPS.keys():
+            if group_name in grouped_actions:
+                header = QListWidgetItem(f"── {group_name} ──")
+                header.setFlags(header.flags() & ~Qt.ItemIsSelectable & ~Qt.ItemIsEnabled)
+                header.setBackground(QColor(240, 240, 240))
+                header.setForeground(QColor(100, 100, 100))
+                self.action_list.addItem(header)
+                
+                for action_type, info in grouped_actions[group_name]:
+                    item = QListWidgetItem(f"  {info['display_name']}")
+                    item.setData(Qt.UserRole, action_type)
+                    item.setToolTip(f"{info['description']}")
+                    self.action_list.addItem(item)
+        
+        if ungrouped:
+            header = QListWidgetItem("── 其他 ──")
+            header.setFlags(header.flags() & ~Qt.ItemIsSelectable & ~Qt.ItemIsEnabled)
+            header.setBackground(QColor(240, 240, 240))
+            self.action_list.addItem(header)
+            
+            for action_type, info in ungrouped:
+                item = QListWidgetItem(f"  {info['display_name']}")
+                item.setData(Qt.UserRole, action_type)
+                item.setToolTip(f"{info['description']}")
+                self.action_list.addItem(item)
+        
+        self.action_list.setUpdatesEnabled(True)
         
         self.config_widgets = {}
         for action_type, info in action_info.items():
@@ -1223,7 +1726,7 @@ class MainWindow(QMainWindow):
         if index >= 0:
             item = self.action_list.item(index)
             action_type = item.data(Qt.UserRole)
-            if action_type in self.config_widgets:
+            if action_type and action_type in self.config_widgets:
                 self.config_stack.setCurrentWidget(self.config_widgets[action_type])
     
     def _on_add_step(self):
@@ -1234,6 +1737,11 @@ class MainWindow(QMainWindow):
         
         item = self.action_list.item(current_row)
         action_type = item.data(Qt.UserRole)
+        
+        if not action_type:
+            show_warning("提示", "请选择具体的动作，而不是分组标题")
+            return
+        
         action_info = self.engine.get_action_info().get(action_type, {})
         
         step_id = self.next_step_id
@@ -1254,6 +1762,24 @@ class MainWindow(QMainWindow):
         self.step_list.set_current_index(self.step_list.get_step_count() - 1)
         
         app_logger.info(f"添加步骤: {display_name}", "Editor")
+    
+    def _on_script_ready(self, code: str, output_var: str):
+        """脚本开发模块添加脚本到工作流"""
+        step_id = self.next_step_id
+        self.next_step_id += 1
+        
+        config = {
+            'id': step_id,
+            'type': 'script',
+            'code': code,
+            'output_var': output_var
+        }
+        self.step_configs[step_id] = config
+        
+        self.step_list.add_step(step_id, 'script', '执行脚本')
+        self.step_list.set_current_index(self.step_list.get_step_count() - 1)
+        
+        app_logger.info(f"添加脚本步骤", "Editor")
     
     def _on_remove_step(self):
         index = self.step_list.get_current_index()
@@ -1573,6 +2099,8 @@ class MainWindow(QMainWindow):
         optimize_action = menu.addAction("🧹 立即优化")
         clear_cache_action = menu.addAction("🗑 清除缓存")
         status_action = menu.addAction("📊 内存状态")
+        menu.addSeparator()
+        ocr_status_action = menu.addAction("📝 OCR引擎状态")
         
         action = menu.exec_(QCursor.pos())
         
@@ -1595,6 +2123,65 @@ class MainWindow(QMainWindow):
                 f"物理内存 (RSS): {usage['rss']} MB\n"
                 f"虚拟内存 (VMS): {usage['vms']} MB\n"
                 f"缓存数量: {usage['cache_size']}")
+        elif action == ocr_status_action:
+            self._show_ocr_status()
+    
+    def _show_ocr_status(self):
+        """显示OCR引擎状态"""
+        from actions.ocr import get_ocr_status, get_install_guide
+        from PyQt5.QtWidgets import QDialog, QVBoxLayout, QLabel, QTextEdit, QPushButton, QGroupBox, QHBoxLayout
+        
+        status = get_ocr_status()
+        
+        dialog = QDialog(self)
+        dialog.setWindowTitle("OCR 引擎状态")
+        dialog.setMinimumSize(500, 400)
+        
+        layout = QVBoxLayout(dialog)
+        
+        current_group = QGroupBox("当前使用的引擎")
+        current_layout = QVBoxLayout(current_group)
+        
+        if status['available']:
+            current_layout.addWidget(QLabel(f"✅ {status['current_backend'].upper()}"))
+        else:
+            current_layout.addWidget(QLabel("❌ 未安装任何OCR引擎"))
+        
+        layout.addWidget(current_group)
+        
+        backends_group = QGroupBox("可用引擎列表")
+        backends_layout = QVBoxLayout(backends_group)
+        
+        for backend_id, info in status['backends'].items():
+            backend_layout = QHBoxLayout()
+            
+            if info['available']:
+                status_icon = "✅"
+                status_text = "已安装"
+            else:
+                status_icon = "❌"
+                status_text = "未安装"
+            
+            backend_layout.addWidget(QLabel(f"{status_icon} {info['name']}"))
+            backend_layout.addWidget(QLabel(f"大小: {info['size']}"))
+            backend_layout.addWidget(QLabel(f"速度: {info['speed']}"))
+            backend_layout.addWidget(QLabel(f"准确率: {info['accuracy']}"))
+            backend_layout.addStretch()
+            
+            backends_layout.addLayout(backend_layout)
+        
+        layout.addWidget(backends_group)
+        
+        info_text = QTextEdit()
+        info_text.setReadOnly(True)
+        info_text.setPlainText(f"推荐说明：\n{status['recommendation']}\n\n安装指南：\n{get_install_guide()}")
+        layout.addWidget(info_text)
+        
+        close_btn = QPushButton("关闭")
+        close_btn.clicked.connect(dialog.accept)
+        layout.addWidget(close_btn)
+        
+        dialog.exec_()
     
     def closeEvent(self, event):
         self._memory_timer.stop()
